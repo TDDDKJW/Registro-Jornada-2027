@@ -1,7 +1,4 @@
 // Servidor de Registro de Jornada. Sin dependencias: node server.js
-// Guarda registros en data/registros.jsonl (solo se agrega, nunca se edita).
-// Servidor de Registro de Jornada. Sin dependencias: node server.js
-// Guarda registros en data/registros.jsonl (solo se agrega, nunca se edita).
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'cambia-este-token';
@@ -22,7 +19,6 @@ if (!fs.existsSync(CFG)) fs.writeFileSync(CFG, JSON.stringify({
 if (!fs.existsSync(LOG)) fs.writeFileSync(LOG, '');
 const config = () => JSON.parse(fs.readFileSync(CFG, 'utf8'));
 
-// Misma fórmula que la app: cualquier cambio a un campo rompe el hash.
 const hashRegistro = r => sha(JSON.stringify([r.id, r.operador, r.maquina, r.tipo, r.ts, r.tzo,
   r.lat, r.lon, r.prec, r.nota, r.seq, r.prev, r.offset, r.edadOffset, r.fotoTs, r.fotoHash]));
 
@@ -157,3 +153,14 @@ http.createServer(async (req, res) => {
       }
       if (u.pathname === '/admin/verificar') return json(res, 200, verificar());
       const v = verificar(), t = u.searchParams.get('token');
+      const filasHtml = [...filas].reverse().slice(0, 500).map(f => `<tr class="${f.alertas.length ? 'al' : ''}"><td>${esc(f.operador)}</td><td>${esc(f.tipo)}</td><td>${esc(f.maquina)}</td><td>${esc(f.ts)}</td><td>${esc(f.fotoTs || '—')}</td><td>${f.fotoHash ? `<a href="/admin/foto/${esc(f.id)}?token=${encodeURIComponent(t)}" target=_blank>ver</a>` : '—'}</td><td>${esc(f.recibido)}</td><td>${f.retrasoSeg}s</td><td>${f.lat != null ? esc(f.lat + ', ' + f.lon) : '—'}</td><td>${esc(f.alertas.join(', '))}</td></tr>`).join('');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Admin · Registro de jornada</title><style>body{font:14px system-ui;margin:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:4px 6px;text-align:left}.al{background:#fff3cd}.ok{color:#0a7d33}.mal{color:#b00020}</style><h1>Registro de jornada</h1><p>Integridad de la cadena: <b class="${v.integro ? 'ok' : 'mal'}">${v.integro ? 'ÍNTEGRA' : 'ROTA'}</b> (${v.registros} registros, ${v.fotosFaltantes} fotos por llegar) · <a href="/admin.csv?token=${encodeURIComponent(t)}">Descargar CSV</a></p>${v.errores.map(e => `<p class=mal>${esc(e)}</p>`).join('')}<div style="overflow-x:auto"><table><tr><th>Operador<th>Tipo<th>Máquina<th>Hora del celular<th>Hora de la foto<th>Foto<th>Recibido por servidor<th>Retraso<th>GPS<th>Alertas</tr>${filasHtml}</table></div>`);
+    }
+    let p = u.pathname === '/' ? '/index.html' : u.pathname;
+    const f = path.normalize(path.join(PUB, p));
+    if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('No encontrado'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(f).pipe(res);
+  } catch (e) { json(res, 400, { error: 'solicitud inválida' }); }
+}).listen(PORT, () => console.log(`Registro de jornada en http://localhost:${PORT}  (admin: /admin?token=${ADMIN_TOKEN})`));
