@@ -1,5 +1,4 @@
 // Servidor de Registro de Jornada. Sin dependencias: node server.js
-// Guarda registros en data/registros.jsonl (solo se agrega, nunca se edita).
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'cambia-este-token';
@@ -20,7 +19,6 @@ if (!fs.existsSync(CFG)) fs.writeFileSync(CFG, JSON.stringify({
 if (!fs.existsSync(LOG)) fs.writeFileSync(LOG, '');
 const config = () => JSON.parse(fs.readFileSync(CFG, 'utf8'));
 
-// Misma fórmula que la app: cualquier cambio a un campo rompe el hash.
 const hashRegistro = r => sha(JSON.stringify([r.id, r.operador, r.maquina, r.tipo, r.ts, r.tzo,
   r.lat, r.lon, r.prec, r.nota, r.seq, r.prev, r.offset, r.edadOffset, r.fotoTs, r.fotoHash]));
 
