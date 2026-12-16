@@ -1,5 +1,7 @@
 // Servidor de Registro de Jornada. Sin dependencias: node server.js
 // Guarda registros en data/registros.jsonl (solo se agrega, nunca se edita).
+// Servidor de Registro de Jornada. Sin dependencias: node server.js
+// Guarda registros en data/registros.jsonl (solo se agrega, nunca se edita).
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'cambia-este-token';
@@ -49,7 +51,6 @@ function aceptar(op, r, ahora) {
   if (esJornada && !/^[0-9a-f]{64}$/.test(r.fotoHash || '')) return { ok: false, motivo: 'falta la foto del registro' };
   const alertas = [];
   if (esJornada) {
-    // La hora de la foto solo se compara; la hora oficial es la del registro.
     const tf = r.fotoTs ? Date.parse(r.fotoTs) : NaN;
     if (isNaN(tf)) alertas.push('FOTO_SIN_FECHA');
     else if (Math.abs(tf - t) > 120000) alertas.push('FOTO_DESFASE');
@@ -90,7 +91,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const csv = () => {
   const cols = ['operador', 'seq', 'tipo', 'maquina', 'ts', 'tzo', 'lat', 'lon', 'prec', 'nota', 'fotoTs', 'fotoHash', 'recibido', 'retrasoSeg', 'alertas', 'hash'];
   const q = v => '"' + String(Array.isArray(v) ? v.join('|') : v ?? '').replace(/"/g, '""') + '"';
-  return '﻿' + [cols.join(','), ...filas.map(f => cols.map(c => q(f[c])).join(','))].join('\n');
+  return '\uFEFF' + [cols.join(','), ...filas.map(f => cols.map(c => q(f[c])).join(','))].join('\n');
 };
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -102,6 +103,20 @@ http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/api/hora') return json(res, 200, { ahora: Date.now() });
+    if (req.method === 'POST' && u.pathname === '/api/registro') {
+      const { id, nombre, pin } = await cuerpo(req);
+      const idLimpio = String(id || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const nombreLimpio = String(nombre || '').trim();
+      const pinLimpio = String(pin || '').trim();
+      if (!idLimpio || idLimpio.length < 2) return json(res, 400, { error: 'El ID debe tener al menos 2 letras o números.' });
+      if (!nombreLimpio) return json(res, 400, { error: 'Escribe tu nombre completo.' });
+      if (!/^\d{4,6}$/.test(pinLimpio)) return json(res, 400, { error: 'El PIN debe ser de 4 a 6 números.' });
+      const c = config();
+      if (c.operadores[idLimpio]) return json(res, 409, { error: 'Ese ID ya está ocupado. Elige otro.' });
+      c.operadores[idLimpio] = { nombre: nombreLimpio, pin: pinLimpio };
+      fs.writeFileSync(CFG, JSON.stringify(c, null, 2));
+      return json(res, 200, { id: idLimpio, nombre: nombreLimpio, maquinas: c.maquinas, ahora: Date.now(), ultimo: { seq: 0, hash: CERO } });
+    }
     if (req.method === 'POST' && u.pathname === '/api/login') {
       const { id, pin } = await cuerpo(req), c = config();
       if (!auth(c, id, pin)) return json(res, 401, { error: 'ID o PIN incorrecto' });
@@ -128,7 +143,7 @@ http.createServer(async (req, res) => {
       for (const r of registros.sort((a, b) => a.seq - b.seq)) {
         const x = aceptar(id, r, ahora);
         x.ok ? aceptados.push(r.id) : rechazados.push({ id: r.id, motivo: x.motivo });
-        if (!x.ok) break; // si uno falla, los siguientes dependen de él
+        if (!x.ok) break;
       }
       return json(res, 200, { aceptados, rechazados, ahora });
     }
@@ -142,15 +157,3 @@ http.createServer(async (req, res) => {
       }
       if (u.pathname === '/admin/verificar') return json(res, 200, verificar());
       const v = verificar(), t = u.searchParams.get('token');
-      const filasHtml = [...filas].reverse().slice(0, 500).map(f => `<tr class="${f.alertas.length ? 'al' : ''}"><td>${esc(f.operador)}</td><td>${esc(f.tipo)}</td><td>${esc(f.maquina)}</td><td>${esc(f.ts)}</td><td>${esc(f.fotoTs || '—')}</td><td>${f.fotoHash ? `<a href="/admin/foto/${esc(f.id)}?token=${encodeURIComponent(t)}" target=_blank>ver</a>` : '—'}</td><td>${esc(f.recibido)}</td><td>${f.retrasoSeg}s</td><td>${f.lat != null ? esc(f.lat + ', ' + f.lon) : '—'}</td><td>${esc(f.alertas.join(', '))}</td></tr>`).join('');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Admin · Registro de jornada</title><style>body{font:14px system-ui;margin:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:4px 6px;text-align:left}.al{background:#fff3cd}.ok{color:#0a7d33}.mal{color:#b00020}</style><h1>Registro de jornada</h1><p>Integridad de la cadena: <b class="${v.integro ? 'ok' : 'mal'}">${v.integro ? 'ÍNTEGRA' : 'ROTA'}</b> (${v.registros} registros, ${v.fotosFaltantes} fotos por llegar) · <a href="/admin.csv?token=${encodeURIComponent(t)}">Descargar CSV</a></p>${v.errores.map(e => `<p class=mal>${esc(e)}</p>`).join('')}<div style="overflow-x:auto"><table><tr><th>Operador<th>Tipo<th>Máquina<th>Hora del celular<th>Hora de la foto<th>Foto<th>Recibido por servidor<th>Retraso<th>GPS<th>Alertas</tr>${filasHtml}</table></div>`);
-    }
-    // estáticos
-    let p = u.pathname === '/' ? '/index.html' : u.pathname;
-    const f = path.normalize(path.join(PUB, p));
-    if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('No encontrado'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    fs.createReadStream(f).pipe(res);
-  } catch (e) { json(res, 400, { error: 'solicitud inválida' }); }
-}).listen(PORT, () => console.log(`Registro de jornada en http://localhost:${PORT}  (admin: /admin?token=${ADMIN_TOKEN})`));
