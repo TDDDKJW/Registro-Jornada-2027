@@ -1,3 +1,4 @@
+```html
 <!doctype html>
 <html lang="es">
 <head>
@@ -7,7 +8,6 @@
 <link rel="manifest" href="/manifest.json">
 <title>Registro de Jornada</title>
 <style>
-/* Distribución: una sola columna, botón grande de acción al centro, legible a pleno sol */
 :root{--bg:#16181b;--panel:#202328;--line:#343941;--fg:#f4f1e8;--mute:#a7adb7;--acc:#f5b800;--on-acc:#16181b;--ok:#4cc38a;--bad:#ff6b5e;--warn:#ffb74d;
 --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--f-num:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
 *{box-sizing:border-box}
@@ -51,8 +51,8 @@ li .s{font-size:12px;font-weight:700;align-self:center}
 <script>
 "use strict";
 const CERO = "0".repeat(64), KEY = "rj_estado_v2";
-let S = cargar();            // estado persistente
-let ui = { pantalla: null, confirmar: null, gpsMsg: "", error: "", ocupado: false, online: navigator.onLine };
+let S = cargar();
+let ui = { modoRegistro: false, confirmar: null, gpsMsg: "", error: "", ocupado: false, online: navigator.onLine };
 
 /* ---------- almacenamiento ---------- */
 function cargar() {
@@ -61,20 +61,19 @@ function cargar() {
 }
 function guardar() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { ui.error = "No se pudo guardar en el celular. Libera espacio."; } }
 
-/* ---------- hash (mismo orden de campos que el servidor) ---------- */
+/* ---------- hash ---------- */
 async function sha256(txt) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
 const hashReg = r => sha256(JSON.stringify([r.id, r.operador, r.maquina, r.tipo, r.ts, r.tzo, r.lat, r.lon, r.prec, r.nota, r.seq, r.prev, r.offset, r.edadOffset, r.fotoTs, r.fotoHash]));
 
-/* ---------- fotos: se guardan en IndexedDB hasta que el servidor las recibe ---------- */
+/* ---------- fotos ---------- */
 const idb = () => new Promise((ok, no) => { const q = indexedDB.open("rj_fotos", 1); q.onupgradeneeded = () => q.result.createObjectStore("f"); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
 async function fotoPut(id, blob) { const d = await idb(); return new Promise((ok, no) => { const t = d.transaction("f", "readwrite"); t.objectStore("f").put(blob, id); t.oncomplete = ok; t.onerror = () => no(t.error); }); }
 async function fotoGet(id) { const d = await idb(); return new Promise((ok, no) => { const q = d.transaction("f").objectStore("f").get(id); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); }
 async function fotoDel(id) { const d = await idb(); return new Promise(ok => { const t = d.transaction("f", "readwrite"); t.objectStore("f").delete(id); t.oncomplete = ok; t.onerror = ok; }); }
 
-/* Lee la fecha de captura (EXIF) de un JPEG. Devuelve "AAAA:MM:DD HH:MM:SS" o null. */
 function exifFecha(buf) {
   const v = new DataView(buf);
   if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
@@ -82,7 +81,7 @@ function exifFecha(buf) {
   while (o + 4 < v.byteLength) {
     if (v.getUint8(o) !== 0xFF) return null;
     const m = v.getUint8(o + 1), len = v.getUint16(o + 2);
-    if (m === 0xE1 && v.getUint32(o + 4) === 0x45786966) {        // "Exif"
+    if (m === 0xE1 && v.getUint32(o + 4) === 0x45786966) {
       const t = o + 10, le = v.getUint16(t) === 0x4949;
       const u16 = x => v.getUint16(x, le), u32 = x => v.getUint32(x, le);
       const texto = (n, off) => { let r = ""; for (let i = 0; i < n - 1; i++) r += String.fromCharCode(v.getUint8(off + i)); return r; };
@@ -110,7 +109,7 @@ function exifFecha(buf) {
 }
 async function procesarFoto(file) {
   const buf = await file.arrayBuffer();
-  const ex = exifFecha(buf);                                       // se lee del archivo original
+  const ex = exifFecha(buf);
   let fotoTs = null;
   if (ex) { const [a, m, d, h, mi, se] = ex.split(/[: ]/).map(Number); fotoTs = new Date(a, m - 1, d, h, mi, se).toISOString(); }
   const bmp = await createImageBitmap(new Blob([buf]), { imageOrientation: "from-image" });
@@ -133,7 +132,7 @@ function gps() {
   });
 }
 
-/* ---------- crear registro (solo se agrega, nunca se edita) ---------- */
+/* ---------- crear registro ---------- */
 async function crear(tipo, maquina, nota, foto) {
   const g = tipo === "ACUERDO" ? null : await gps();
   const ahora = Date.now();
@@ -143,11 +142,11 @@ async function crear(tipo, maquina, nota, foto) {
     lat: g ? g.lat : null, lon: g ? g.lon : null, prec: g ? g.prec : null, nota: nota || "",
     seq: S.seq + 1, prev: S.prev,
     fotoTs: foto ? foto.fotoTs : null, fotoHash: foto ? foto.fotoHash : null,
-    offset: S.offset,                                         // ms servidor − celular, del último contacto
-    edadOffset: S.tOffset ? Math.round((ahora - S.tOffset) / 1000) : null // segundos desde ese contacto
+    offset: S.offset,
+    edadOffset: S.tOffset ? Math.round((ahora - S.tOffset) / 1000) : null
   };
   r.hash = await hashReg(r);
-  if (foto) await fotoPut(r.id, foto.blob);                          // si falla, no se crea el registro
+  if (foto) await fotoPut(r.id, foto.blob);
   S.regs.push({ ...r, sync: "pend", fotoSync: foto ? "pend" : null }); S.seq = r.seq; S.prev = r.hash; guardar();
   return g;
 }
@@ -170,137 +169,3 @@ async function sincronizar() {
   sincronizando = true;
   try {
     const t0 = Date.now();
-    const r = await api("/api/sync", { id: S.id, pin: S.pin, registros: pend.map(({ sync, motivo, fotoSync, ...x }) => x) });
-    if (pend.length && r.ok) {
-      S.offset = r.ahora - Math.round((t0 + Date.now()) / 2); S.tOffset = Date.now();
-      for (const x of S.regs) {
-        if (r.aceptados.includes(x.id)) { x.sync = "ok"; delete x.motivo; }
-        const rc = r.rechazados.find(z => z.id === x.id); if (rc) { x.sync = "rech"; x.motivo = rc.motivo; }
-      }
-      guardar();
-    }
-    for (const x of fotosPend()) {                                   // las fotos suben después, una por una
-      const blob = await fotoGet(x.id); if (!blob) continue;
-      const rr = await fetch("/api/foto?id=" + x.id, { method: "POST", headers: { "x-id": S.id, "x-pin": S.pin, "Content-Type": "image/jpeg" }, body: blob });
-      if (rr.ok) { x.fotoSync = "ok"; guardar(); await fotoDel(x.id); render(); } else break;
-    }
-  } catch (e) { /* sin señal: se reintenta solo */ }
-  sincronizando = false; render();
-}
-window.addEventListener("online", () => { ui.online = true; sincronizar(); render(); });
-window.addEventListener("offline", () => { ui.online = false; render(); });
-setInterval(sincronizar, 30000);
-
-/* ---------- acciones ---------- */
-async function entrar(id, pin) {
-  ui.error = ""; ui.ocupado = true; render();
-  try {
-    const r = await api("/api/login", { id, pin });
-    if (!r.ok) ui.error = r.error || "No se pudo iniciar sesión.";
-    else {
-      if (S.id && S.id !== id) S = { id: null, pin: null, nombre: null, maquinas: [], maquina: "", acuerdo: false, seq: 0, prev: CERO, offset: null, tOffset: null, regs: [] };
-      Object.assign(S, { id, pin, nombre: r.nombre, maquinas: r.maquinas, offset: r.ahora - Date.now(), tOffset: Date.now() });
-      if (!S.maquinas.includes(S.maquina)) S.maquina = S.maquinas[0] || "";
-      if (r.ultimo && r.ultimo.seq > S.seq) { S.seq = r.ultimo.seq; S.prev = r.ultimo.hash; }
-      guardar();
-    }
-  } catch (e) { ui.error = "Sin señal. El primer inicio de sesión necesita internet."; }
-  ui.ocupado = false; render();
-}
-async function aceptarAcuerdo() {
-  await crear("ACUERDO", "", "Acepto que este registro electrónico acredite mi jornada de trabajo.");
-  S.acuerdo = true; guardar(); sincronizar(); render();
-}
-function tomarFoto(tipo) {                                          // se llama directo del toque, así el navegador abre la cámara
-  const inp = document.createElement("input");
-  inp.type = "file"; inp.accept = "image/*"; inp.setAttribute("capture", "user");
-  inp.onchange = () => { if (inp.files[0]) registrar(tipo, inp.files[0]); };
-  inp.click();
-}
-async function registrar(tipo, archivo) {
-  ui.ocupado = true; ui.error = ""; ui.gpsMsg = "Guardando foto y ubicación…"; render();
-  try {
-    const foto = await procesarFoto(archivo);
-    const g = await crear(tipo, S.maquina, "", foto);
-    ui.gpsMsg = [g ? "" : "Sin GPS: el registro quedó marcado.", foto.fotoTs ? "" : "La foto no trae hora: quedó marcada."].filter(Boolean).join(" ");
-    ui.confirmar = null;
-  } catch (e) { ui.error = "No se pudo guardar la foto. Intenta de nuevo."; ui.gpsMsg = ""; }
-  ui.ocupado = false; render(); sincronizar();
-}
-function cerrarSesion() {
-  const pend = S.regs.some(r => r.sync === "pend");
-  if (pend && !confirmSesion) { confirmSesion = true; render(); return; }
-  confirmSesion = false; localStorage.removeItem(KEY); S = cargar(); render();
-}
-let confirmSesion = false;
-
-/* ---------- vistas ---------- */
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const hh = iso => new Date(iso).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
-const dd = iso => new Date(iso).toLocaleDateString("es-MX", { day: "2-digit", month: "short" });
-
-function estadoActual() {
-  const u = [...S.regs].reverse().find(r => r.tipo === "ENTRADA" || r.tipo === "SALIDA");
-  return u && u.tipo === "ENTRADA" ? "dentro" : "fuera";
-}
-function vistaLogin() {
-  return `<h1>Registro de jornada</h1><form class="card" id="f">
-    <h2>Iniciar sesión</h2>
-    <div><label for="id">ID de operador</label><input id="id" autocomplete="username" autocapitalize="characters" required></div>
-    <div><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required></div>
-    ${ui.error ? `<p class="err" role="alert">${esc(ui.error)}</p>` : ""}
-    <button ${ui.ocupado ? "disabled" : ""}>${ui.ocupado ? "Entrando…" : "Entrar"}</button>
-    <p class="nota">Solo la primera vez necesitas señal.</p></form>`;
-}
-function vistaAcuerdo() {
-  return `<h1>Registro de jornada</h1><div class="card"><h2>Acuerdo de registro</h2>
-    <p>Este registro electrónico de tu hora de entrada y salida se usará como prueba de tu jornada, de común acuerdo con tu patrón.</p>
-    <label class="check" for="ok"><input type="checkbox" id="ok"><span>Acepto que este registro acredite mi jornada de trabajo.</span></label>
-    <button id="acp" disabled>Aceptar y continuar</button></div>`;
-}
-function vistaPrincipal() {
-  const est = estadoActual(), pend = S.regs.filter(r => r.sync === "pend").length + S.regs.filter(r => r.sync === "ok" && r.fotoSync === "pend").length, rech = S.regs.filter(r => r.sync === "rech");
-  const tipo = est === "dentro" ? "SALIDA" : "ENTRADA";
-  const ult = [...S.regs].reverse().filter(r => r.tipo !== "ACUERDO").slice(0, 8);
-  const conf = ui.confirmar === tipo;
-  return `<div class="bar"><h1>${esc(S.nombre)} · ${esc(S.id)}</h1><span class="chip ${ui.online ? "on" : "off"}">${ui.online ? "Con señal" : "Sin señal"}</span></div>
-    <div class="card"><div class="clock" id="reloj">--:--:--</div><p class="date" id="fecha"></p>
-    <p class="estado ${est}">${est === "dentro" ? "● Jornada iniciada" : "○ Fuera de jornada"}</p>
-    <div><label for="maq">Máquina</label><select id="maq" ${est === "dentro" || ui.ocupado ? "disabled" : ""}>${S.maquinas.map(m => `<option ${m === S.maquina ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
-    ${conf
-      ? `<p class="estado">¿Registrar ${tipo} ahora?</p><p class="nota" style="text-align:center">Se abrirá la cámara. La foto es obligatoria.</p><div class="row"><button class="sec" id="no" ${ui.ocupado ? "disabled" : ""}>Cancelar</button><button id="si" ${ui.ocupado ? "disabled" : ""}>${ui.ocupado ? "Guardando…" : "Confirmar y tomar foto"}</button></div>`
-      : `<button class="big ${tipo === "SALIDA" ? "sal" : ""}" id="reg" ${ui.ocupado ? "disabled" : ""}>Registrar ${tipo}</button>`}
-    ${ui.gpsMsg ? `<p class="nota">${esc(ui.gpsMsg)}</p>` : ""}${ui.error ? `<p class="err">${esc(ui.error)}</p>` : ""}</div>
-    <div class="card"><div class="bar"><h2 style="font-size:17px">Mis registros</h2><span class="chip ${pend ? "off" : "on"}">${pend ? pend + " por enviar" : "Todo enviado"}</span></div>
-    ${rech.length ? `<p class="err" role="alert">Un registro fue rechazado por el servidor (${esc(rech[0].motivo)}). Avisa a tu supervisor.</p>` : ""}
-    <ul>${ult.length ? ult.map(r => `<li><span class="t">${r.tipo === "ENTRADA" ? "Entrada" : "Salida"} · ${esc(r.maquina)}</span><span class="s ${r.sync}">${r.sync === "ok" ? "ENVIADO" : r.sync === "pend" ? "PENDIENTE" : "RECHAZADO"}</span><span class="m">${dd(r.ts)} ${hh(r.ts)}${r.lat == null ? " · sin GPS" : ""}${r.fotoTs ? " · foto " + hh(r.fotoTs) : " · foto sin hora"}</span></li>`).join("") : `<li><span class="m">Aún no hay registros.</span></li>`}</ul></div>
-    <button class="sec" id="out">${confirmSesion ? "Hay registros sin enviar. Toca de nuevo para salir igual" : "Cerrar sesión"}</button>`;
-}
-function render() {
-  const a = $("#app");
-  const p = !S.id ? "login" : !S.acuerdo ? "acuerdo" : "main";
-  a.innerHTML = p === "login" ? vistaLogin() : p === "acuerdo" ? vistaAcuerdo() : vistaPrincipal();
-  if (p === "login") $("#f").onsubmit = e => { e.preventDefault(); entrar($("#id").value.trim().toUpperCase(), $("#pin").value); };
-  if (p === "acuerdo") { $("#ok").onchange = e => $("#acp").disabled = !e.target.checked; $("#acp").onclick = aceptarAcuerdo; }
-  if (p === "main") {
-    $("#maq").onchange = e => { S.maquina = e.target.value; guardar(); };
-    const t = estadoActual() === "dentro" ? "SALIDA" : "ENTRADA";
-    if ($("#reg")) $("#reg").onclick = () => { ui.confirmar = t; ui.error = ""; render(); };
-    if ($("#no")) $("#no").onclick = () => { ui.confirmar = null; render(); };
-    if ($("#si")) $("#si").onclick = () => tomarFoto(t);
-    $("#out").onclick = cerrarSesion; tic();
-  }
-}
-function tic() {
-  const r = $("#reloj"); if (!r) return; const d = new Date();
-  r.textContent = d.toLocaleTimeString("es-MX", { hour12: false });
-  $("#fecha").textContent = d.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
-}
-setInterval(tic, 1000);
-
-render(); sincronizar();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-</script>
-</body>
-</html>
